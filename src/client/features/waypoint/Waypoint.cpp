@@ -223,5 +223,6 @@ struct Reg {
 }  // namespace
 
 void waypoint::TestColours(float seconds) { g_testUntil = NowMs() + (uint64_t)(seconds * 1000.0f); }
+bool waypoint::GetLocal(game::CVector2D& out) { return LocalWaypoint(out); }
 
 }  // namespace coop

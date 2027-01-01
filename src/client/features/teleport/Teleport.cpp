@@ -152,7 +152,7 @@ bool Command(const std::string& cmd, const std::vector<std::string>& args) {
         }
         if (cmd == "tpwp") {
             game::CVector2D wp;
-            if (!waypoint::GetLocal(wp)) {
+            if (!LocalWaypoint(wp)) {
                 ui::TheChat().AddError(TR("Сначала поставьте метку на карте.",
                                           "Place a waypoint on the map first."));
                 return true;

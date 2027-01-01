@@ -128,6 +128,7 @@ public:
     // the chat says why: buildings are entered through their doors), and done
     bool TeleportAllowed(const RemotePlayer& other, bool bring);
     void GoToPlayer(const RemotePlayer& other);
+    void GoToCoord(float x, float y, float z, bool findGround);
     void Bring(uint8_t id);
     // our yes to that player's /tphere: its game may move our player once in the next 15 s (HandleTeleport)
     void AllowBring(uint8_t id) { m_bringFrom = id, m_bringUntil = NowMs() + 15000; }

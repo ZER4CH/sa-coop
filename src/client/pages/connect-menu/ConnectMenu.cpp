@@ -17,6 +17,8 @@
 #include "shared/api/net-session/Session.h"
 #include "shared/config/Config.h"
 #include "shared/game/Game.h"
+#include "common/api/protocol/Protocol.h"
+#include "shared/game/Script.h"
 #include "shared/lib/core/Core.h"
 #include "shared/lib/steam/Steam.h"
 #include "shared/ui/chat/Chat.h"
@@ -35,6 +37,102 @@ bool g_visible = false;
 bool g_autoShown = false;
 int g_tab = 0;  // 0 "connect", 1 "create"
 bool g_keysPage = false;  // the mod's keys and the microphone instead of the rest
+bool g_sandboxPage = false;
+int g_sandboxTab = 0;  // 0 Weapons, 1 Vehicles, 2 Cheats
+int g_weaponIdx = 0;
+int g_vehicleIdx = 0;
+int g_cheatTop = 0;
+std::wstring g_customId;
+std::string g_sandboxMsg;
+
+struct NamedId { const char* name; int id; };
+
+constexpr NamedId kWeapons[] = {
+    {"Desert Eagle", 24}, {"Combat Shotgun", 27}, {"MP5", 29}, {"AK-47", 30},
+    {"M4", 31}, {"Sniper Rifle", 34}, {"RPG", 35}, {"Heat-Seeking RPG", 36},
+    {"Flamethrower", 37}, {"Minigun", 38}, {"Satchel Charge", 39}, {"Katana", 8},
+    {"Chainsaw", 9}, {"Grenade", 16}, {"Parachute", 46}, {"Brass Knuckles", 1},
+};
+
+constexpr NamedId kVehicles[] = {
+    {"Infernus", 411}, {"Turismo", 451}, {"Bullet", 541}, {"Cheetah", 415},
+    {"Sultan", 560}, {"Elegy", 562}, {"NRG-500", 522}, {"Sanchez", 468},
+    {"BMX", 481}, {"Monster", 444}, {"Sandking", 495}, {"Rhino (Tank)", 432},
+    {"Hydra", 520}, {"Hunter", 425}, {"Maverick", 487}, {"Vortex", 539},
+    {"Jetmax (Boat)", 493}, {"Towtruck", 525}, {"Police Car (LS)", 596},
+};
+
+struct CheatEntry { const char* name; int id; bool toggle; bool world; };
+constexpr CheatEntry kCheatList[] = {
+    {"Health, Armor & $250k", 3, false, false},
+    {"Weapon Set 1 (Thug)", 0, false, false},
+    {"Weapon Set 2 (Pro)", 1, false, false},
+    {"Weapon Set 3 (Nutter)", 2, false, false},
+    {"Clear Wanted Level", 5, false, false},
+    {"Never Wanted", 67, true, false},
+    {"Infinite Ammo", 65, true, false},
+    {"Infinite Health (Semi-God)", 64, true, false},
+    {"Super Jump", 59, true, false},
+    {"Mega Punch", 60, true, false},
+    {"Max Muscle", 21, false, false},
+    {"Max Stamina", 62, true, false},
+    {"Hitman All Weapons", 66, true, false},
+    {"Flying Cars", 54, true, true},
+    {"Cars Drive on Water", 35, true, true},
+    {"All Cars Have Nitro", 53, true, true},
+    {"Perfect Handling", 28, true, true},
+    {"Blow Up All Cars", 26, false, true},
+    {"Sunny Weather", 6, false, true},
+    {"Stormy Weather", 10, false, true},
+    {"Faster Gameplay", 12, false, true},
+    {"Slower Gameplay", 13, false, true},
+    {"Pedestrian Riot", 69, true, true},
+    {"Everyone Armed", 16, true, true},
+};
+
+void GiveWeaponId(int id) {
+    using game::script::Cmd;
+    game::CPlayerPed* me = game::FindPlayerPed(0);
+    if (!me || id < 1 || id > 46) return;
+    int model = -1;
+    Cmd(0x0781).I(id).Out(&model).Run();  // GET_WEAPONTYPE_MODEL
+    if (model > 0 && !game::IsModelLoaded(model)) game::LoadModelNow(model);
+    int h = game::GetPedRef(me);
+    Cmd(0x01B2).I(h).I(id).I(9999).Run();  // GIVE_WEAPON_TO_CHAR
+    Cmd(0x01B9).I(h).I(id).Run();          // SET_CURRENT_CHAR_WEAPON
+    g_sandboxMsg = Format("Gave weapon ID %d.", id);
+}
+
+void SpawnVehicleId(int model, bool warpIn) {
+    using game::script::Cmd;
+    game::CPlayerPed* me = game::FindPlayerPed(0);
+    if (!me || model < 400 || model > 611 || !game::IsVehicleModel(model)) {
+        g_sandboxMsg = "Invalid vehicle ID (use 400-611).";
+        return;
+    }
+    if (!game::IsModelLoaded(model)) game::LoadModelNow(model);
+    int car = Players::Instance().VehicleBeside(model);
+    if (car < 0) {
+        g_sandboxMsg = "No room nearby to spawn vehicle.";
+        return;
+    }
+    if (warpIn) Cmd(0x036A).I(game::GetPedRef(me)).I(car).Run();  // WARP_CHAR_INTO_CAR
+    Cmd(0x01C3).I(car).Run();  // MARK_CAR_AS_NO_LONGER_NEEDED
+    g_sandboxMsg = Format("Spawned vehicle ID %d.", model);
+}
+
+void TriggerCheat(int id, bool world) {
+    if (id < 0 || id >= 92) return;
+    bool wasOn = game::Ref<uint8_t>(0x969130 + id) != 0;
+    game::Call<0x438370>(id);  // CCheat::ApplyCheat
+    if (world && flow::InSharedWorld()) {
+        Writer w(proto::G_CHEAT);
+        w.U8((uint8_t)id);
+        w.U8(!wasOn);
+        Net().Send(proto::CH_RELIABLE, w);
+    }
+    g_sandboxMsg = Format("Triggered cheat #%d.", id);
+}
 int g_capture = -1;       // the key of that action is being chosen (the next key pressed)
 bool g_gamesPage = false;  // the list of open games instead of the form (features/lobby)
 uint64_t g_gamesRefreshed = 0;
@@ -194,7 +292,8 @@ bool ConnectMenuKey(int vk) {
 void SetConnectMenuVisible(bool visible) {
     if (visible == g_visible) return;
     g_visible = visible;
-    g_keysPage = g_gamesPage = false;
+    g_keysPage = g_gamesPage = g_sandboxPage = false;
+    g_sandboxMsg.clear();
     g_capture = -1;
     opengames::Forget();  // a request goes with the window, as with the launcher's page
     if (visible) {
@@ -244,6 +343,7 @@ void ProcessConnectMenu() {
 }
 
 void RenderConnectMenu() {
+    
     if (!g_visible) return;
     auto& g = Gfx();
     float s = g.Scale();
@@ -293,6 +393,86 @@ void RenderConnectMenu() {
     auto item = [&](const char* id, float px, float py, const std::string& label, bool enabled = true, bool lit = false) {
         return w::Button(id, px - room, py, g.TextWidth(FONT_MENU, label) + 2 * room, rowH, label, enabled, lit);
     };
+    if (g_sandboxPage && inGame) {
+        g.Text(FONT_BIG, cx, cy, "Sandbox", kSaBlue, TEXT_SHADOW);
+        cy += bh + 12 * s;
+        const char* tabs[] = {"Weapons", "Vehicles", "Cheats"};
+        float tx = cx;
+        for (int t = 0; t < 3; ++t) {
+            float tw = g.TextWidth(FONT_MENU, tabs[t]);
+            if (w::Tab(t == 0 ? "sb0" : t == 1 ? "sb1" : "sb2", tx - room * 0.5f, cy, tw + room, rowH, tabs[t], g_sandboxTab == t)) {
+                g_sandboxTab = t;
+                g_customId.clear();
+                g_sandboxMsg.clear();
+            }
+            tx += tw + room * 1.4f;
+        }
+        cy += rowH + 4 * s;
+        g.Rect(cx, cy, cw, std::max(1.0f, s), kSaLine);
+        cy += 16 * s;
+
+        if (g_sandboxTab == 0) {
+            caption(cx, "Preset Weapon");
+            cy += ch + 6 * s;
+            int n = (int)(sizeof(kWeapons) / sizeof(kWeapons[0]));
+            std::string label = Format("%s (ID %d)", kWeapons[g_weaponIdx].name, kWeapons[g_weaponIdx].id);
+            if (int d = w::Selector("wpnsel", cx, cy, cw, rowH, label)) g_weaponIdx = (g_weaponIdx + d + n) % n;
+            cy += rowH + 12 * s;
+            if (w::Button("givewpn", cx, cy, cw * 0.48f, rowH, "Give Selected Weapon", true, true))
+                GiveWeaponId(kWeapons[g_weaponIdx].id);
+            if (w::Button("givejp", cx + cw * 0.52f, cy, cw * 0.48f, rowH, "Give Jetpack", true, false)) {
+                if (!game::IsModelLoaded(370)) game::LoadModelNow(370);
+                game::script::Cmd(0x07A7).I(game::GetPedRef(game::FindPlayerPed(0))).Run();
+                g_sandboxMsg = "Jetpack equipped.";
+            }
+            cy += rowH + 22 * s;
+            caption(cx, "Or Any Weapon ID (1 - 46)");
+            cy += ch + 6 * s;
+            bool enter = w::TextBox("wpnid", cx, cy, 180 * s, rowH, g_customId, 2, false, true, "e.g. 38");
+            if ((w::Button("giveid", cx + 200 * s, cy, 220 * s, rowH, "Give by ID", !g_customId.empty(), true) || enter) && !g_customId.empty())
+                GiveWeaponId(_wtoi(g_customId.c_str()));
+            cy += rowH + 18 * s;
+        } else if (g_sandboxTab == 1) {
+            caption(cx, "Preset Vehicle");
+            cy += ch + 6 * s;
+            int n = (int)(sizeof(kVehicles) / sizeof(kVehicles[0]));
+            std::string label = Format("%s (ID %d)", kVehicles[g_vehicleIdx].name, kVehicles[g_vehicleIdx].id);
+            if (int d = w::Selector("vehsel", cx, cy, cw, rowH, label)) g_vehicleIdx = (g_vehicleIdx + d + n) % n;
+            cy += rowH + 12 * s;
+            if (w::Button("spveh", cx, cy, cw * 0.48f, rowH, "Spawn Beside Me", true, true))
+                SpawnVehicleId(kVehicles[g_vehicleIdx].id, false);
+            if (w::Button("spvehin", cx + cw * 0.52f, cy, cw * 0.48f, rowH, "Spawn & Enter", true, false))
+                SpawnVehicleId(kVehicles[g_vehicleIdx].id, true);
+            cy += rowH + 22 * s;
+            caption(cx, "Or Any Vehicle ID (400 - 611)");
+            cy += ch + 6 * s;
+            bool enter = w::TextBox("vehid", cx, cy, 180 * s, rowH, g_customId, 3, false, true, "e.g. 411");
+            if ((w::Button("spid", cx + 200 * s, cy, 220 * s, rowH, "Spawn by ID", !g_customId.empty(), true) || enter) && !g_customId.empty())
+                SpawnVehicleId(_wtoi(g_customId.c_str()), false);
+            cy += rowH + 18 * s;
+        } else {
+            auto& st = In().State();
+            int n = (int)(sizeof(kCheatList) / sizeof(kCheatList[0]));
+            float rh = lh + 10 * s;
+            float listBottom = bodyBottom - lh - 12 * s;
+            int rows = std::max(1, (int)((listBottom - cy) / (rh + 4 * s)));
+            g_cheatTop = std::clamp(g_cheatTop - st.wheel, 0, std::max(0, n - rows));
+            for (int i = g_cheatTop; i < n && i < g_cheatTop + rows; ++i) {
+                const auto& c = kCheatList[i];
+                bool on = c.toggle && game::Ref<uint8_t>(0x969130 + c.id) != 0;
+                bool hover = st.mouseX >= cx && st.mouseX < cx + cw && st.mouseY >= cy && st.mouseY < cy + rh;
+                g.Rect(cx, cy, cw, rh, hover ? 0xFF16202A : 0xFF090C10);
+                g.Text(FONT_NORMAL, cx + 14 * s, cy + (rh - lh) * 0.5f, c.name, hover ? kSaBlue : kText, TEXT_SHADOW);
+                const char* badge = c.toggle ? (on ? "ON" : "OFF") : "ACTIVATE";
+                uint32_t bc = c.toggle ? (on ? kSaGreen : kSaMuted) : kSaBlue;
+                g.Text(FONT_MENU_SMALL, cx + cw - 14 * s, cy + (rh - ch) * 0.5f, badge, bc, TEXT_RIGHT);
+                if (hover && st.lmbPressed) TriggerCheat(c.id, c.world);
+                cy += rh + 4 * s;
+            }
+            cy = listBottom;
+        }
+        if (!g_sandboxMsg.empty()) g.Text(FONT_SMALL, cx, cy, g_sandboxMsg, kSaGreen, TEXT_SHADOW);
+    } else if (g_keysPage) {
 
     if (g_keysPage) {
         // ---- the mod's keys and the microphone, saved in coop.ini at once
@@ -721,6 +901,14 @@ void RenderConnectMenu() {
         if (g_gamesPage) g_gamesPage = false, g_gamesError.clear(), opengames::Forget();
         else g_keysPage = !g_keysPage, g_capture = -1;
     }
+    fx += g.TextWidth(FONT_MENU, g_keysPage || g_gamesPage ? TR("Назад", "Back") : TR("Клавиши", "Keys")) + room * 2.2f;
+    if (inGame && item("sandbox", fx, by, g_sandboxPage ? "Back" : "Sandbox", true, g_sandboxPage)) {
+        g_sandboxPage = !g_sandboxPage;
+        g_keysPage = g_gamesPage = false;
+        g_capture = -1;
+        g_sandboxMsg.clear();
+    }
+
     std::string close = online || busy || inGame ? TR("Закрыть", "Close") : TR("Одиночная игра", "Single player");
     if (item("close", cx + cw - g.TextWidth(FONT_MENU, close), by, close)) SetConnectMenuVisible(false);
     w::EndFrame();

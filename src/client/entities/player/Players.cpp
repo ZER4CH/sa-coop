@@ -3241,6 +3241,25 @@ void Players::GoToPlayer(const RemotePlayer& other) {
                                       "You teleported to %s."), Net().PeerName(other.id).c_str()));
 }
 
+void Players::GoToCoord(float x, float y, float z, bool findGround) {
+    CPlayerPed* me = FindPlayerPed(0);
+    if (!me) return;
+    int handle = GetPedRef(me);
+    Cmd(0x04BB).I(0).Run();                // SET_AREA_VISIBLE (exterior)
+    Cmd(0x0860).I(handle).I(0).Run();      // SET_CHAR_AREA_VISIBLE
+    Cmd(0x03CB).F(x).F(y).F(findGround ? 50.0f : z).Run();  // LOAD_SCENE
+    if (findGround) {
+        bool found = false;
+        float ground = Call<0x5696C0, float>(x, y, 1000.0f, &found, (CEntity**)nullptr);  // CWorld::FindGroundZFor3DCoord
+        if (!found) ground = Call<0x5696C0, float>(x, y, 200.0f, &found, (CEntity**)nullptr);
+        z = found ? ground + 1.0f : 20.0f;
+    }
+    Cmd(0x00A1).I(handle).F(x).F(y).F(z).Run();  // SET_CHAR_COORDINATES (moves vehicle too)
+    LevelOwnVehicle(me);
+    LightArea(0, {x, y, z});
+}
+
+
 void Players::Bring(uint8_t id) {
     CPlayerPed* me = FindPlayerPed(0);
     CVector p = me->GetPosition() + CVector{1.0f, Net().Peers().size() > 1 ? (float)id : 0.0f, 0};

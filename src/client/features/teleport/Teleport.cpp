@@ -138,33 +138,28 @@ struct Reg {
 }  // namespace
 
 bool Command(const std::string& cmd, const std::vector<std::string>& args) {
-        if ((cmd == "tpwp" || cmd == "tppos") && Net().Online()) {
+            if ((cmd == "tpwp" || cmd == "tppos") && Net().Online()) {
         if (!core::IsPlayerReady()) return true;
         if (!Net().IsHost() && !Net().PartnerTeleport()) {
-            ui::TheChat().AddError(TR("Хост запретил напарникам телепортацию.",
-                                      "The host has turned off teleporting for partners."));
+            ui::TheChat().AddError("The host has turned off teleporting for partners.");
             return true;
         }
         if (OwnCarFrozen()) {
-            ui::TheChat().AddError(TR("Сейчас нельзя переместиться: миссия держит вас на месте.",
-                                      "You cannot teleport now: the mission is holding you in place."));
+            ui::TheChat().AddError("You cannot teleport now: the mission is holding you in place.");
             return true;
         }
         if (cmd == "tpwp") {
             game::CVector2D wp;
             if (!LocalWaypoint(wp)) {
-                ui::TheChat().AddError(TR("Сначала поставьте метку на карте.",
-                                          "Place a waypoint on the map first."));
+                ui::TheChat().AddError("Place a waypoint on the map first.");
                 return true;
             }
             Players::Instance().GoToCoord(wp.x, wp.y, 0.0f, true);
-            ui::TheChat().AddSystem(Format(TR("Телепорт к метке (%.0f, %.0f).",
-                                              "Teleported to waypoint (%.0f, %.0f)."), wp.x, wp.y));
+            ui::TheChat().AddSystem(Format("Teleported to waypoint (%.0f, %.0f).", wp.x, wp.y));
             return true;
         }
         if (args.size() < 2) {
-            ui::TheChat().AddError(TR("Использование: /tppos x y [z]",
-                                      "Usage: /tppos x y [z]"));
+            ui::TheChat().AddError("Usage: /tppos x y [z]");
             return true;
         }
         float x = std::strtof(args[0].c_str(), nullptr);
@@ -172,10 +167,10 @@ bool Command(const std::string& cmd, const std::vector<std::string>& args) {
         bool findGround = args.size() < 3;
         float z = findGround ? 0.0f : std::strtof(args[2].c_str(), nullptr);
         Players::Instance().GoToCoord(x, y, z, findGround);
-        ui::TheChat().AddSystem(Format(TR("Телепорт в (%.0f, %.0f, %.0f).",
-                                          "Teleported to (%.0f, %.0f, %.0f)."), x, y, z));
+        ui::TheChat().AddSystem(Format("Teleported to (%.0f, %.0f, %.0f).", x, y, z));
         return true;
     }
+
 
     if ((cmd != "tp" && cmd != "tphere") || !Net().Online()) return false;
     if (!core::IsPlayerReady()) return true;

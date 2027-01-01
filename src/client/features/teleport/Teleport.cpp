@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#include <cstdlib>
+#include "features/waypoint/Waypoint.h"
+
+
 #include "common/api/protocol/Protocol.h"
 #include "common/lib/log/Log.h"
 #include "common/lib/util/Util.h"

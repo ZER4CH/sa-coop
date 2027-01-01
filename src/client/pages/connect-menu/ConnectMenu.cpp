@@ -62,33 +62,42 @@ constexpr NamedId kVehicles[] = {
     {"Jetmax (Boat)", 493}, {"Towtruck", 525}, {"Police Car (LS)", 596},
 };
 
-struct CheatEntry { const char* name; int id; bool toggle; bool world; };
+int CheatIndexByHash(uint32_t hash) {
+    for (int i = 0; i < 92; ++i)
+        if (game::Ref<uint32_t>(0x8A5CC8 + (uintptr_t)i * 4) == hash) return i;
+    return -1;
+}
+
+struct CheatEntry { const char* name; uint32_t hash; bool toggle; bool world; };
 constexpr CheatEntry kCheatList[] = {
-    {"Health, Armor & $250k", 3, false, false},
-    {"Weapon Set 1 (Thug)", 0, false, false},
-    {"Weapon Set 2 (Pro)", 1, false, false},
-    {"Weapon Set 3 (Nutter)", 2, false, false},
-    {"Clear Wanted Level", 5, false, false},
-    {"Never Wanted", 67, true, false},
-    {"Infinite Ammo", 65, true, false},
-    {"Infinite Health (Semi-God)", 64, true, false},
-    {"Super Jump", 59, true, false},
-    {"Mega Punch", 60, true, false},
-    {"Max Muscle", 21, false, false},
-    {"Max Stamina", 62, true, false},
-    {"Hitman All Weapons", 66, true, false},
-    {"Flying Cars", 54, true, true},
-    {"Cars Drive on Water", 35, true, true},
-    {"All Cars Have Nitro", 53, true, true},
-    {"Perfect Handling", 28, true, true},
-    {"Blow Up All Cars", 26, false, true},
-    {"Sunny Weather", 6, false, true},
-    {"Stormy Weather", 10, false, true},
-    {"Faster Gameplay", 12, false, true},
-    {"Slower Gameplay", 13, false, true},
-    {"Pedestrian Riot", 69, true, true},
-    {"Everyone Armed", 16, true, true},
+    {"Health, Armor & $250k", 0xEECCEA2B, false, false},
+    {"Weapon Set 1 (Thug)", 0xDE4B237D, false, false},
+    {"Weapon Set 2 (Pro)", 0xB22A28D1, false, false},
+    {"Weapon Set 3 (Nutter)", 0x5A783FAE, false, false},
+    {"Clear Wanted Level", 0x555FC201, false, false},
+    {"Never Wanted", 0xE1B33EB9, true, false},
+    {"Infinite Ammo", 0x8990D5E1, true, false},
+    {"Infinite Health", 0x151BDCB3, true, false},
+    {"Infinite Oxygen", 0xADFA640A, true, false},
+    {"Mega Jump", 0x885D0B50, true, false},
+    {"Mega Punch", 0x8CA870DD, true, false},
+    {"Max Stamina", 0xF01286E9, true, false},
+    {"Hitman All Weapons", 0xA841CC0A, true, false},
+    {"Max Driving Skills", 0x31EA09CF, true, false},
+    {"Aim While Driving", 0xB7013B1B, true, false},
+    {"Cars Fly", 0xFA8DD45B, true, true},
+    {"Floating Cars", 0x5DAD0087, true, true},
+    {"All Cars Have Nitro", 0x80C1E54B, true, true},
+    {"Insane Handling", 0xE842F3BC, true, true},
+    {"Blow Up All Cars", 0x2E8F84E8, false, true},
+    {"Sunny Weather", 0x2A845345, false, true},
+    {"Thunderstorm", 0xF46F2FA4, false, true},
+    {"Faster Gameplay", 0xB69E8532, false, true},
+    {"Slower Gameplay", 0x8B828076, false, true},
+    {"Riot Mode", 0xF53EF5A5, true, true},
+    {"Everyone Armed", 0x3484B5A7, true, true},
 };
+
 
 void GiveWeaponId(int id) {
     using game::script::Cmd;
@@ -97,11 +106,11 @@ void GiveWeaponId(int id) {
     int model = -1;
     Cmd(0x0781).I(id).Out(&model).Run();  // GET_WEAPONTYPE_MODEL
     if (model > 0 && !game::IsModelLoaded(model)) game::LoadModelNow(model);
-    int h = game::GetPedRef(me);
-    Cmd(0x01B2).I(h).I(id).I(9999).Run();  // GIVE_WEAPON_TO_CHAR
-    Cmd(0x01B9).I(h).I(id).Run();          // SET_CURRENT_CHAR_WEAPON
+    game::CallMethod<0x5E6080>(me, id, 9999u, true);  // CPed::GiveWeapon (replaces only that weapon's slot)
+    game::CallMethod<0x5E6280>(me, id);               // CPed::SetCurrentWeapon
     g_sandboxMsg = Format("Gave weapon ID %d.", id);
 }
+
 
 void SpawnVehicleId(int model, bool warpIn) {
     using game::script::Cmd;
@@ -121,8 +130,12 @@ void SpawnVehicleId(int model, bool warpIn) {
     g_sandboxMsg = Format("Spawned vehicle ID %d.", model);
 }
 
-void TriggerCheat(int id, bool world) {
-    if (id < 0 || id >= 92) return;
+void TriggerCheat(uint32_t hash, bool world) {
+    int id = CheatIndexByHash(hash);
+    if (id < 0) {
+        g_sandboxMsg = "Cheat not found in this game build.";
+        return;
+    }
     bool wasOn = game::Ref<uint8_t>(0x969130 + id) != 0;
     game::Call<0x438370>(id);  // CCheat::ApplyCheat
     if (world && flow::InSharedWorld()) {
@@ -133,6 +146,7 @@ void TriggerCheat(int id, bool world) {
     }
     g_sandboxMsg = Format("Triggered cheat #%d.", id);
 }
+
 int g_capture = -1;       // the key of that action is being chosen (the next key pressed)
 bool g_gamesPage = false;  // the list of open games instead of the form (features/lobby)
 uint64_t g_gamesRefreshed = 0;
@@ -467,18 +481,20 @@ void RenderConnectMenu() {
             float listBottom = bodyBottom - lh - 12 * s;
             int rows = std::max(1, (int)((listBottom - cy) / (rh + 4 * s)));
             g_cheatTop = std::clamp(g_cheatTop - st.wheel, 0, std::max(0, n - rows));
-            for (int i = g_cheatTop; i < n && i < g_cheatTop + rows; ++i) {
+                        for (int i = g_cheatTop; i < n && i < g_cheatTop + rows; ++i) {
                 const auto& c = kCheatList[i];
-                bool on = c.toggle && game::Ref<uint8_t>(0x969130 + c.id) != 0;
+                int id = CheatIndexByHash(c.hash);
+                bool on = c.toggle && id >= 0 && game::Ref<uint8_t>(0x969130 + id) != 0;
                 bool hover = st.mouseX >= cx && st.mouseX < cx + cw && st.mouseY >= cy && st.mouseY < cy + rh;
                 g.Rect(cx, cy, cw, rh, hover ? 0xFF16202A : 0xFF090C10);
                 g.Text(FONT_NORMAL, cx + 14 * s, cy + (rh - lh) * 0.5f, c.name, hover ? kSaBlue : kText, TEXT_SHADOW);
                 const char* badge = c.toggle ? (on ? "ON" : "OFF") : "ACTIVATE";
                 uint32_t bc = c.toggle ? (on ? kSaGreen : kSaMuted) : kSaBlue;
                 g.Text(FONT_MENU_SMALL, cx + cw - 14 * s, cy + (rh - ch) * 0.5f, badge, bc, TEXT_RIGHT);
-                if (hover && st.lmbPressed) TriggerCheat(c.id, c.world);
+                if (hover && st.lmbPressed) TriggerCheat(c.hash, c.world);
                 cy += rh + 4 * s;
             }
+
             cy = listBottom;
         }
         if (!g_sandboxMsg.empty()) g.Text(FONT_SMALL, cx, cy, g_sandboxMsg, kSaGreen, TEXT_SHADOW);

@@ -395,6 +395,16 @@ void RenderConnectMenu() {
     };
     if (g_sandboxPage && inGame) {
         g.Text(FONT_BIG, cx, cy, "Sandbox", kSaBlue, TEXT_SHADOW);
+                if (w::Button("savegame", cx + cw - 180 * s, cy, 180 * s, bh, "Save Game", true, true)) {
+            game::CPlayerPed* me = game::FindPlayerPed(0);
+            if (me && me->InVehicle()) {
+                g_sandboxMsg = "Get out of your vehicle before saving.";
+            } else {
+                SetConnectMenuVisible(false);
+                game::script::Cmd(0x03D8).Run();  // ACTIVATE_SAVE_MENU
+            }
+        }
+
         cy += bh + 12 * s;
         const char* tabs[] = {"Weapons", "Vehicles", "Cheats"};
         float tx = cx;
@@ -474,7 +484,6 @@ void RenderConnectMenu() {
         if (!g_sandboxMsg.empty()) g.Text(FONT_SMALL, cx, cy, g_sandboxMsg, kSaGreen, TEXT_SHADOW);
     } else if (g_keysPage) {
 
-    if (g_keysPage) {
         // ---- the mod's keys and the microphone, saved in coop.ini at once
         g.Text(FONT_BIG, cx, cy, TR("Клавиши", "Keys"), kSaBlue, TEXT_SHADOW);
         cy += bh + 22 * s;

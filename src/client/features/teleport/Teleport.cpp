@@ -12,7 +12,8 @@
 #include <vector>
 
 #include <cstdlib>
-#include "features/waypoint/Waypoint.h"
+#include "shared/game/Game.h"
+
 
 
 #include "common/api/protocol/Protocol.h"

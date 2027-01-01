@@ -43,6 +43,18 @@ std::deque<Request> g_asking;  // the others', the first one shown until our ans
 auto AskedOf(uint8_t who) {
     return std::find_if(g_asked.begin(), g_asked.end(), [who](const Request& q) { return q.who == who; });
 }
+
+bool LocalWaypoint(game::CVector2D& out) {
+    int h = game::Ref<int32_t>(game::addr::MenuManager + 0x2C);
+    if (!h || (h & 0xFFFF) >= 175) return false;
+    uintptr_t t = 0xBA86F0 + (h & 0xFFFF) * 0x28;
+    if (!(game::Ref<uint8_t>(t + 0x25) & 2) || game::Ref<uint16_t>(t + 0x14) != (uint16_t)(h >> 16)) return false;
+    const game::CVector& p = game::Ref<game::CVector>(t + 0x08);
+    out = {p.x, p.y};
+    return true;
+}
+
+
 void DropStale() {
     while (!g_asking.empty() && (NowMs() >= g_asking.front().until || !Net().Peers().count(g_asking.front().who))) g_asking.pop_front();
 }
